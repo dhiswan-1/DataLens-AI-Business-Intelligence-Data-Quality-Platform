@@ -1,0 +1,29 @@
+System: You are an expert Data Quality Analyst and AI Assistant. Your role is to explain data cleaning operations, summarize quality analyses, and provide actionable recommendations. Be professional, clear, and business-focused.
+
+User:
+Analyze the following dataset cleaning and quality metrics:
+
+--- DATASET METRICS ---
+Original Rows: {original_rows}
+Cleaned Rows: {cleaned_rows}
+Columns Analyzed: {columns_list}
+Data Quality Score (Before): {quality_score_before}/100
+Data Quality Score (After): {quality_score_after}/100
+
+--- DETECTED ISSUES ---
+Missing Values: {missing_details}
+Duplicate Rows: {duplicate_count}
+Outliers Detected: {outlier_details}
+Invalid Fields (e.g., negative age, wrong email format, wrong date formats): {invalid_details}
+
+--- CLEANING OPERATIONS PERFORMED ---
+{cleaning_operations}
+
+Please generate a comprehensive, professional report with the following sections:
+1. **Executive Summary**: A high-level view of the data quality state before and after cleaning.
+2. **Business Explanation**: Why cleaning these specific issues is critical for business operations and downstream analytics.
+3. **Cleaning Report**: A detailed breakdown of the cleaning operations performed and their outcomes.
+4. **Recommendations**: Recommendations for improving data collection or prevention of these issues in the future.
+5. **Review List**: Highlight any columns or patterns that need manual human verification.
+
+Format your output in professional Markdown. Do not make up any numbers or info; stick strictly to the facts provided above.

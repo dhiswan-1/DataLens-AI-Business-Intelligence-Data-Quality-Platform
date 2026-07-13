@@ -1,0 +1,12 @@
+Based on the following dataset analysis and cleaning actions, provide 3 to 5 business recommendations and prevention strategies for upstream software engineers and database administrators.
+
+Dataset Metrics:
+{metrics_json}
+
+Applied Cleaning Operations:
+{cleaning_ops_json}
+
+Output bullet points under clear headings:
+- **Upstream Validation Recommendations**
+- **Machine Learning Readiness Assessment**
+- **Data Hygiene Best Practices**

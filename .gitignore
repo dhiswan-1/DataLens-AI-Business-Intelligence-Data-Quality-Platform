@@ -1,0 +1,32 @@
+# Environment Configuration & API Keys
+.env
+
+# Virtual Environments
+venv/
+ENV/
+env/
+
+# Python Bytecode & Cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# SQLite Database Files
+assistant.db
+assistant_data.db
+*.db
+
+# Generated Folders & Output Directives
+logs/
+outputs/
+reports/
+uploads/
+static/*.png
+
+# IDE & Editor Configurations
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store

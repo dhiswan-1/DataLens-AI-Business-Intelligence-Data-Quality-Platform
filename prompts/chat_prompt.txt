@@ -1,0 +1,14 @@
+Answer the user's question accurately based on the current dataset metrics and cleaning operations performed.
+
+Dataset Context:
+{metrics_json}
+
+Cleaning Operations History:
+{cleaning_ops_json}
+
+Recent Conversation History:
+{history_str}
+
+User Question: {question}
+
+Provide a direct, informative, and expert response.

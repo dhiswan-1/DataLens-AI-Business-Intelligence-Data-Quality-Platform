@@ -1,0 +1,11 @@
+Analyze the following dataset quality diagnostics and write a high-level, business-focused Executive Summary (2 paragraphs).
+
+Dataset Metrics:
+{metrics_json}
+
+Applied Cleaning Operations:
+{cleaning_ops_json}
+
+Provide:
+1. **Executive Overview**: Key data health findings, main issues identified (missing values, duplicates, outliers, semantic invalid fields).
+2. **Post-Cleaning Impact**: How dataset quality improved after applying the pandas cleaning operations.
