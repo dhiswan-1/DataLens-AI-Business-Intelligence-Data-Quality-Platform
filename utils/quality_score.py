@@ -27,11 +27,11 @@ def calculate_quality_score(df: pd.DataFrame, analysis_results: Dict[str, Any]) 
     # 1. Completeness Score (0 - 100)
     missing_dict = analysis_results.get("missing_values", {})
     total_missing = sum(missing_dict.values()) if isinstance(missing_dict, dict) else 0
-    completeness_score = max(0.0, ((total_cells - total_missing) / total_cells) * 100.0)
+    completeness_score = min(100.0, max(0.0, ((total_cells - total_missing) / total_cells) * 100.0))
 
     # 2. Uniqueness Score (0 - 100)
     duplicate_count = analysis_results.get("duplicate_count", 0)
-    uniqueness_score = max(0.0, ((total_rows - duplicate_count) / total_rows) * 100.0)
+    uniqueness_score = min(100.0, max(0.0, ((total_rows - duplicate_count) / total_rows) * 100.0))
 
     # 3. Validity Score (0 - 100)
     invalid_dict = analysis_results.get("invalid_records", {})
@@ -41,14 +41,14 @@ def calculate_quality_score(df: pd.DataFrame, analysis_results: Dict[str, Any]) 
             if isinstance(col_info, dict):
                 total_invalid += col_info.get("total_invalid", 0)
     
-    validity_score = max(0.0, ((total_cells - total_invalid) / total_cells) * 100.0)
+    validity_score = min(100.0, max(0.0, ((total_cells - total_invalid) / total_cells) * 100.0))
 
     # 4. Accuracy / Outlier-free Score (0 - 100)
     outlier_dict = analysis_results.get("outliers", {})
     total_outliers = sum(outlier_dict.values()) if isinstance(outlier_dict, dict) else 0
     numeric_cols = list(df.select_dtypes(include=[np.number]).columns)
-    numeric_cells = total_rows * len(numeric_cols) if numeric_cols else total_cells
-    accuracy_score = max(0.0, ((numeric_cells - total_outliers) / numeric_cells) * 100.0)
+    numeric_cells = total_rows * len(numeric_cols)
+    accuracy_score = min(100.0, max(0.0, ((numeric_cells - total_outliers) / numeric_cells) * 100.0)) if numeric_cells > 0 else 100.0
 
     # 5. Consistency Score (0 - 100)
     # Check for empty columns or object columns with mixed data types
@@ -56,7 +56,7 @@ def calculate_quality_score(df: pd.DataFrame, analysis_results: Dict[str, Any]) 
     for col in df.columns:
         if df[col].isnull().all():
             mixed_cols += 1
-    consistency_score = max(0.0, ((total_cols - mixed_cols) / total_cols) * 100.0)
+    consistency_score = min(100.0, max(0.0, ((total_cols - mixed_cols) / total_cols) * 100.0))
 
     # Weighted Average Calculation
     weights = {
@@ -75,4 +75,5 @@ def calculate_quality_score(df: pd.DataFrame, analysis_results: Dict[str, Any]) 
         (consistency_score * weights["consistency"])
     )
 
-    return int(round(final_score))
+    return min(100, max(0, int(round(final_score))))
+

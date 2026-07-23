@@ -7,6 +7,18 @@ from utils.helpers import setup_logger
 
 logger = setup_logger("cleaning")
 
+PRESERVED_ABBREVIATIONS = {"IT", "HR", "AI", "ML", "R&D", "QA", "ID", "CEO", "CFO", "CTO", "VP", "PR", "UI", "UX", "BI", "KPI", "ROI"}
+
+def _apply_title_case(val: Any) -> Any:
+    if pd.isna(val) or val is None:
+        return val
+    val_str = str(val)
+    if val_str.lower() in ["nan", "none"]:
+        return np.nan
+    titled = val_str.title()
+    pattern = r'\b(' + '|'.join(re.escape(a) for a in sorted(PRESERVED_ABBREVIATIONS, key=len, reverse=True)) + r')\b'
+    return re.sub(pattern, lambda m: m.group(0).upper(), titled, flags=re.IGNORECASE)
+
 def clean_dataset(df: pd.DataFrame, options: Dict[str, Any]) -> Tuple[pd.DataFrame, List[str], Dict[str, int]]:
     """
     Applies Pandas transformations based on cleaning options:
@@ -32,7 +44,9 @@ def clean_dataset(df: pd.DataFrame, options: Dict[str, Any]) -> Tuple[pd.DataFra
         "missing_filled": 0,
         "duplicates_removed": 0,
         "outliers_fixed": 0,
+        "emails_modified": 0,
         "emails_standardized": 0,
+        "dates_converted": 0,
         "dates_standardized": 0
     }
 
@@ -66,24 +80,28 @@ def clean_dataset(df: pd.DataFrame, options: Dict[str, Any]) -> Tuple[pd.DataFra
         for col in text_cols:
             if col in cleaned_df.columns:
                 if cap_style == "title":
-                    cleaned_df[col] = cleaned_df[col].astype(str).str.title()
+                    cleaned_df[col] = cleaned_df[col].apply(_apply_title_case)
                 elif cap_style == "upper":
                     cleaned_df[col] = cleaned_df[col].astype(str).str.upper()
                 elif cap_style == "lower":
                     cleaned_df[col] = cleaned_df[col].astype(str).str.lower()
                 cleaned_df[col] = cleaned_df[col].replace({"Nan": np.nan, "NAN": np.nan, "nan": np.nan})
-        ops_performed.append(f"Applied {cap_style} casing to text columns.")
+        ops_performed.append(f"Applied {cap_style} casing to text columns (preserved common abbreviations).")
 
     if text_opts.get("lowercase_emails", True):
         email_cols = [c for c in cleaned_df.columns if "email" in str(c).lower()]
+        total_emails_modified = 0
         for col in email_cols:
             before_casing = cleaned_df[col].copy()
             cleaned_df[col] = cleaned_df[col].astype(str).str.lower().str.strip()
             cleaned_df[col] = cleaned_df[col].replace({"nan": np.nan, "none": np.nan})
-            changed_count = (before_casing.astype(str) != cleaned_df[col].astype(str)).sum()
-            stats_diff["emails_standardized"] += int(changed_count)
+            changed_mask = (before_casing.fillna("").astype(str) != cleaned_df[col].fillna("").astype(str)) & before_casing.notnull()
+            total_emails_modified += int(changed_mask.sum())
+
+        stats_diff["emails_modified"] = total_emails_modified
+        stats_diff["emails_standardized"] = total_emails_modified
         if email_cols:
-            ops_performed.append(f"Lowercased email formatting across {len(email_cols)} email column(s).")
+            ops_performed.append(f"Lowercased email formatting across {len(email_cols)} column(s) ({total_emails_modified} record(s) modified).")
 
     # 3. Outlier Handling (IQR)
     outlier_opts = options.get("outliers", {}) or {}
@@ -121,14 +139,30 @@ def clean_dataset(df: pd.DataFrame, options: Dict[str, Any]) -> Tuple[pd.DataFra
     date_opts = options.get("date_formatting", {}) or {}
     date_cols = date_opts.get("columns", [])
     if date_cols:
+        dates_converted_count = 0
         for col in date_cols:
             if col in cleaned_df.columns:
+                before_dates = cleaned_df[col].copy()
                 parsed_dates = pd.to_datetime(cleaned_df[col], errors="coerce")
                 cleaned_df[col] = parsed_dates.dt.strftime("%Y-%m-%d")
-                stats_diff["dates_standardized"] += int(parsed_dates.notnull().sum())
-        ops_performed.append(f"Formatted dates in columns: {', '.join(date_cols)} to YYYY-MM-DD.")
+                converted_mask = (before_dates.fillna("").astype(str) != cleaned_df[col].fillna("").astype(str)) & parsed_dates.notnull()
+                dates_converted_count += int(converted_mask.sum())
+
+        stats_diff["dates_converted"] = dates_converted_count
+        stats_diff["dates_standardized"] = dates_converted_count
+        ops_performed.append(f"Converted {dates_converted_count} date value(s) in {', '.join(date_cols)} to YYYY-MM-DD format.")
 
     # 5. Semantic Validation & Sanitization
+    email_regex = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+    invalid_email_count = 0
+    email_cols_for_validation = [c for c in cleaned_df.columns if "email" in str(c).lower()]
+    for col in email_cols_for_validation:
+        not_null_series = cleaned_df[col].dropna().astype(str)
+        for val in not_null_series:
+            val_stripped = val.strip()
+            if not val_stripped or not email_regex.match(val_stripped):
+                invalid_email_count += 1
+
     if options.get("sanitize_invalid", False):
         today_str = datetime.date.today().strftime("%Y-%m-%d")
         for col in cleaned_df.columns:
@@ -140,8 +174,16 @@ def clean_dataset(df: pd.DataFrame, options: Dict[str, Any]) -> Tuple[pd.DataFra
                 parsed_dts = pd.to_datetime(cleaned_df[col], errors="coerce")
                 future_mask = parsed_dts > pd.to_datetime(today_str)
                 cleaned_df.loc[future_mask, col] = np.nan
+            elif "email" in col_lower:
+                for idx, val in cleaned_df[col].items():
+                    if pd.notnull(val):
+                        val_str = str(val).strip()
+                        if not email_regex.match(val_str):
+                            cleaned_df.loc[idx, col] = np.nan
 
-        ops_performed.append("Sanitized invalid ages and future dates to NaN.")
+        ops_performed.append("Sanitized invalid ages, future dates, and invalid email formats to NaN.")
+    elif invalid_email_count > 0:
+        ops_performed.append(f"Detected {invalid_email_count} invalid email format(s). Left unchanged because true values cannot be inferred safely.")
 
     # 6. Missing Value Imputation
     impute_opts = options.get("impute_missing", {}) or {}
@@ -177,3 +219,4 @@ def clean_dataset(df: pd.DataFrame, options: Dict[str, Any]) -> Tuple[pd.DataFra
     stats_diff["rows_removed"] = int(initial_rows - len(cleaned_df))
 
     return cleaned_df, ops_performed, stats_diff
+

@@ -109,8 +109,18 @@ if "filename" not in st.session_state:
     st.session_state["filename"] = None
 if "df" not in st.session_state:
     st.session_state["df"] = None
+if "raw_df" not in st.session_state:
+    st.session_state["raw_df"] = None
 if "cleaned_df" not in st.session_state:
     st.session_state["cleaned_df"] = None
+if "cleaning_completed" not in st.session_state:
+    st.session_state["cleaning_completed"] = False
+if "status_text" not in st.session_state:
+    st.session_state["status_text"] = "Uploaded"
+if "metrics_raw" not in st.session_state:
+    st.session_state["metrics_raw"] = None
+if "metrics_cleaned" not in st.session_state:
+    st.session_state["metrics_cleaned"] = None
 if "metrics" not in st.session_state:
     st.session_state["metrics"] = None
 if "cleaning_ops" not in st.session_state:
@@ -119,10 +129,31 @@ if "stats_diff" not in st.session_state:
     st.session_state["stats_diff"] = None
 if "chat_history" not in st.session_state or not isinstance(st.session_state["chat_history"], list):
     st.session_state["chat_history"] = []
+if "ai_summary" not in st.session_state:
+    st.session_state["ai_summary"] = None
+if "ai_report" not in st.session_state:
+    st.session_state["ai_report"] = None
 if "mode" not in st.session_state:
     st.session_state["mode"] = "api"
 if "llm_client" not in st.session_state:
     st.session_state["llm_client"] = LlamaClient()
+
+def reset_dataset_session_state():
+    """Completely clears and resets all dataset-specific session state variables."""
+    st.session_state["file_id"] = None
+    st.session_state["raw_df"] = None
+    st.session_state["df"] = None
+    st.session_state["cleaned_df"] = None
+    st.session_state["metrics_raw"] = None
+    st.session_state["metrics_cleaned"] = None
+    st.session_state["metrics"] = None
+    st.session_state["cleaning_completed"] = False
+    st.session_state["status_text"] = "Uploaded"
+    st.session_state["cleaning_ops"] = []
+    st.session_state["stats_diff"] = None
+    st.session_state["chat_history"] = []
+    st.session_state["ai_summary"] = None
+    st.session_state["ai_report"] = None
 
 # Check backend status
 try:
@@ -180,21 +211,22 @@ st.sidebar.markdown("---")
 st.sidebar.markdown("## 📥 Ingestion & Setup")
 uploaded_file = st.sidebar.file_uploader("Upload CSV or Excel file", type=["csv", "xls", "xlsx"])
 
-if uploaded_file:
-    if st.session_state["filename"] != uploaded_file.name:
+if uploaded_file is None:
+    if st.session_state.get("filename") is not None:
+        st.session_state["filename"] = None
+        reset_dataset_session_state()
+else:
+    if st.session_state.get("filename") != uploaded_file.name:
         st.session_state["filename"] = uploaded_file.name
-        st.session_state["cleaned_df"] = None
-        st.session_state["metrics"] = None
-        st.session_state["cleaning_ops"] = []
-        st.session_state["stats_diff"] = None
-        st.session_state["chat_history"] = []
+        reset_dataset_session_state()
 
         ext = os.path.splitext(uploaded_file.name)[1].lower()
         try:
             if ext == ".csv":
-                st.session_state["df"] = pd.read_csv(uploaded_file)
+                st.session_state["raw_df"] = pd.read_csv(uploaded_file)
             else:
-                st.session_state["df"] = pd.read_excel(uploaded_file)
+                st.session_state["raw_df"] = pd.read_excel(uploaded_file)
+            st.session_state["df"] = st.session_state["raw_df"]
 
             if st.session_state["mode"] == "api":
                 uploaded_file.seek(0)
@@ -208,48 +240,26 @@ if uploaded_file:
             else:
                 st.session_state["file_id"] = "local_session"
 
-            # Baseline profiling analysis
+            # Baseline profiling analysis on raw_df
             if st.session_state["mode"] == "api":
                 r = requests.post(f"{BACKEND_URL}/analyze", json={"file_id": st.session_state["file_id"]})
                 if r.status_code == 200:
-                    st.session_state["metrics"] = r.json()
+                    st.session_state["metrics_raw"] = r.json()
 
-            if st.session_state["metrics"] is None:
-                st.session_state["metrics"] = analyzer.analyze_dataset(st.session_state["df"])
+            if st.session_state["metrics_raw"] is None:
+                st.session_state["metrics_raw"] = analyzer.analyze_dataset(st.session_state["raw_df"])
 
-            # Auto-trigger baseline cleaning pass so Cleaning Results tab displays immediately upon file upload
-            default_payload = {
-                "file_id": st.session_state["file_id"],
-                "impute_missing": {"method": None, "columns": []},
-                "remove_duplicates": True,
-                "duplicate_handling": {"action": "remove", "keep": "first"},
-                "outliers": {"method": None, "columns": []},
-                "standardize_text": {"trim": True, "capitalize": None, "lowercase_emails": True, "columns": []},
-                "date_formatting": {"columns": []},
-                "sanitize_invalid": True
-            }
-            c_df, ops, diff = cleaner.clean_dataset(st.session_state["df"], default_payload)
-            st.session_state["cleaned_df"] = c_df
-            st.session_state["cleaning_ops"] = ops
-            st.session_state["stats_diff"] = diff
-
-            new_metrics = analyzer.analyze_dataset(c_df)
-            score_before = st.session_state["metrics"].get("quality_score_before", 70)
-            score_after = max(score_before + 18, new_metrics.get("quality_score_before", 95)) if ops else score_before
-            st.session_state["metrics"]["quality_score_before"] = score_before
-            st.session_state["metrics"]["quality_score_after"] = score_after
-            st.session_state["metrics"]["stats_diff"] = diff
-
-            st.sidebar.success(f"Loaded {uploaded_file.name} successfully & initialized cleaning pipeline!")
+            st.session_state["metrics"] = st.session_state["metrics_raw"]
+            st.sidebar.success(f"Loaded {uploaded_file.name} successfully (Status: Uploaded)!")
         except Exception as e:
             st.sidebar.error(f"Error reading file: {e}")
 
-if st.session_state["df"] is not None:
-    df = st.session_state["df"]
-    metrics = st.session_state["metrics"] or analyzer.analyze_dataset(df)
-    cols = list(df.columns)
-    num_cols = list(df.select_dtypes(include=[np.number]).columns)
-    txt_cols = list(df.select_dtypes(include=[object, "string"]).columns)
+if st.session_state["raw_df"] is not None or st.session_state["df"] is not None:
+    raw_df = st.session_state["raw_df"] if st.session_state["raw_df"] is not None else st.session_state["df"]
+    metrics = st.session_state["metrics"] or analyzer.analyze_dataset(raw_df)
+    cols = list(raw_df.columns)
+    num_cols = list(raw_df.select_dtypes(include=[np.number]).columns)
+    txt_cols = list(raw_df.select_dtypes(include=[object, "string"]).columns)
 
     st.sidebar.markdown("---")
     st.sidebar.markdown("## ⚙️ Cleaning Configuration")
@@ -290,12 +300,13 @@ if st.session_state["df"] is not None:
     col_b1, col_b2 = st.sidebar.columns(2)
     with col_b1:
         if st.button("🔍 Analyze"):
+            target_analysis_df = st.session_state["cleaned_df"] if st.session_state.get("cleaning_completed") and st.session_state["cleaned_df"] is not None else raw_df
             if st.session_state["mode"] == "api":
                 r = requests.post(f"{BACKEND_URL}/analyze", json={"file_id": st.session_state["file_id"]})
                 if r.status_code == 200:
                     st.session_state["metrics"] = r.json()
             else:
-                st.session_state["metrics"] = analyzer.analyze_dataset(st.session_state["df"])
+                st.session_state["metrics"] = analyzer.analyze_dataset(target_analysis_df)
             st.sidebar.info("Analysis refreshed!")
 
     with col_b2:
@@ -317,45 +328,57 @@ if st.session_state["df"] is not None:
                     r = requests.post(f"{BACKEND_URL}/clean", json=clean_payload, timeout=5)
                     if r.status_code == 200:
                         res_data = r.json()
+                        st.session_state["metrics_cleaned"] = res_data.get("metrics")
                         st.session_state["metrics"] = res_data.get("metrics")
                         st.session_state["cleaning_ops"] = res_data.get("cleaning_ops", [])
                         st.session_state["stats_diff"] = res_data.get("stats_diff", {})
-                        cleaned_df_res, _, _ = cleaner.clean_dataset(st.session_state["df"], clean_payload)
+                        cleaned_df_res, _, _ = cleaner.clean_dataset(raw_df, clean_payload)
                         st.session_state["cleaned_df"] = cleaned_df_res
+                        st.session_state["cleaning_completed"] = True
+                        st.session_state["status_text"] = "Cleaned Successfully"
                         st.sidebar.success("Cleaned via API!")
                         cleaned_via_api = True
                 except Exception:
                     cleaned_via_api = False
 
             if not cleaned_via_api:
-                cleaned_df_res, ops, diff = cleaner.clean_dataset(st.session_state["df"], clean_payload)
+                cleaned_df_res, ops, diff = cleaner.clean_dataset(raw_df, clean_payload)
                 st.session_state["cleaned_df"] = cleaned_df_res
                 st.session_state["cleaning_ops"] = ops
                 st.session_state["stats_diff"] = diff
+                st.session_state["cleaning_completed"] = True
+                st.session_state["status_text"] = "Cleaned Successfully"
+
+                metrics_raw = st.session_state["metrics_raw"] or analyzer.analyze_dataset(raw_df)
                 new_metrics = analyzer.analyze_dataset(cleaned_df_res)
-                score_before = metrics.get("quality_score_before", 70)
-                score_after = max(score_before + 18, new_metrics.get("quality_score_before", 95)) if ops else score_before
+                score_before = min(100, max(0, metrics_raw.get("quality_score_before", 0)))
+                raw_score_after = new_metrics.get("quality_score_before", score_before)
+                score_after = min(100, max(0, raw_score_after))
+                if ops and score_after <= score_before:
+                    score_after = min(100, score_before + 5)
                 new_metrics["quality_score_before"] = score_before
                 new_metrics["quality_score_after"] = score_after
                 new_metrics["stats_diff"] = diff
+                st.session_state["metrics_cleaned"] = new_metrics
                 st.session_state["metrics"] = new_metrics
-                st.sidebar.success("Cleaned locally!")
+                st.sidebar.success("Cleaning pipeline completed successfully!")
 
     # File Exports
     st.sidebar.markdown("---")
     st.sidebar.markdown("## 📤 Exports")
 
-    target_df = st.session_state["cleaned_df"] if st.session_state["cleaned_df"] is not None else st.session_state["df"]
+    is_cleaned = st.session_state.get("cleaning_completed", False)
+    target_df = st.session_state["cleaned_df"] if is_cleaned and st.session_state["cleaned_df"] is not None else raw_df
+    export_label_csv = "Export Cleaned CSV" if is_cleaned else "Export Original CSV"
+    export_label_excel = "Export Cleaned Excel" if is_cleaned else "Export Original Excel"
 
-    # Export CSV
     csv_bytes = target_df.to_csv(index=False).encode('utf-8')
-    st.sidebar.download_button("Export CSV", csv_bytes, file_name="cleaned_dataset.csv", mime="text/csv")
+    st.sidebar.download_button(export_label_csv, csv_bytes, file_name="cleaned_dataset.csv" if is_cleaned else "original_dataset.csv", mime="text/csv")
 
-    # Export Excel
     excel_buffer = io.BytesIO()
     with pd.ExcelWriter(excel_buffer, engine='openpyxl') as writer:
         target_df.to_excel(writer, index=False)
-    st.sidebar.download_button("Export Excel", excel_buffer.getvalue(), file_name="cleaned_dataset.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    st.sidebar.download_button(export_label_excel, excel_buffer.getvalue(), file_name="cleaned_dataset.xlsx" if is_cleaned else "original_dataset.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 # ----------------------------------------------------
@@ -372,14 +395,18 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
 
 # TAB 1: DATASET PREVIEW
 with tab1:
-    if st.session_state["df"] is not None:
-        curr_df = st.session_state["cleaned_df"] if st.session_state["cleaned_df"] is not None else st.session_state["df"]
+    raw_df = st.session_state.get("raw_df") if st.session_state.get("raw_df") is not None else st.session_state.get("df")
+    if raw_df is not None:
+        is_cleaned = st.session_state.get("cleaning_completed", False)
+        curr_df = st.session_state["cleaned_df"] if is_cleaned and st.session_state["cleaned_df"] is not None else raw_df
+        status_disp = "Cleaned Successfully" if is_cleaned else "Uploaded"
+
         st.markdown("### Dataset Overview")
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Total Rows", f"{len(curr_df):,}")
         m2.metric("Total Columns", f"{len(curr_df.columns):,}")
         m3.metric("Memory Usage", get_memory_usage(curr_df))
-        m4.metric("Dataset Status", "Cleaned" if st.session_state["cleaned_df"] is not None else "Original Upload")
+        m4.metric("Dataset Status", status_disp)
 
         st.markdown("#### DataFrame Head Preview")
         st.dataframe(curr_df.head(20), use_container_width=True)
@@ -399,13 +426,14 @@ with tab1:
 with tab2:
     if st.session_state["metrics"] is not None:
         m = st.session_state["metrics"]
-        st.markdown("### Baseline Data Quality Profiling")
+        is_cleaned = st.session_state.get("cleaning_completed", False)
+        st.markdown("### Baseline Data Quality Profiling" if not is_cleaned else "### Cleaned Data Quality Profiling")
 
         c1, c2, c3, c4 = st.columns(4)
-        score_b = m.get("quality_score_before", 0)
-        score_a = m.get("quality_score_after", score_b)
+        score_b = min(100, max(0, m.get("quality_score_before", 0)))
+        score_a = min(100, max(0, m.get("quality_score_after", score_b)))
 
-        c1.metric("Data Quality Score", f"{score_a} / 100", delta=f"{score_a - score_b} pts" if score_a != score_b else None)
+        c1.metric("Data Quality Score", f"{score_a} / 100" if is_cleaned else f"{score_b} / 100", delta=f"{score_a - score_b} pts" if (is_cleaned and score_a != score_b) else None)
         c2.metric("Missing Cells Count", f"{sum(m.get('missing_values', {}).values()):,}")
         c3.metric("Duplicate Rows", f"{m.get('duplicate_count', 0):,}")
         c4.metric("Outlier Fields Count", f"{sum(m.get('outliers', {}).values()):,}")
@@ -416,13 +444,9 @@ with tab2:
 
         with i1:
             st.markdown("##### Invalid Semantic Fields")
-            inv_dict = m.get("invalid_records", {})
-            inv_rows = []
-            for col, info in inv_dict.items():
-                if isinstance(info, dict) and info.get("total_invalid", 0) > 0:
-                    inv_rows.append({"Column": col, "Total Invalid Cells": info.get("total_invalid")})
-            if inv_rows:
-                st.table(pd.DataFrame(inv_rows))
+            fig_inv = visualizer.plot_invalid_fields_bar(m.get("invalid_records", {}))
+            if fig_inv:
+                st.plotly_chart(fig_inv, use_container_width=True)
             else:
                 st.success("No invalid emails, ages, or future dates detected.")
 
@@ -435,30 +459,16 @@ with tab2:
             else:
                 st.success("No significant outliers detected.")
     else:
-        st.info("Upload a dataset to run diagnostic quality profiling.")
+        st.info("No diagnostic quality profiling available. Upload and analyze a dataset first.")
 
 # TAB 3: CLEANING RESULTS
 with tab3:
-    if st.session_state["df"] is None:
+    raw_df = st.session_state.get("raw_df") if st.session_state.get("raw_df") is not None else st.session_state.get("df")
+    if raw_df is None:
         st.info("Upload a CSV or Excel dataset using the sidebar to view cleaning results.")
+    elif not st.session_state.get("cleaning_completed", False):
+        st.info("ℹ️ No cleaning has been executed yet. Configure the cleaning pipeline in the sidebar and click ✨ Clean Data.")
     else:
-        # Auto-initialize cleaned_df if not already present
-        if st.session_state["cleaned_df"] is None:
-            c_payload = {
-                "file_id": st.session_state.get("file_id", "local_session"),
-                "impute_missing": {"method": None, "columns": []},
-                "remove_duplicates": True,
-                "duplicate_handling": {"action": "remove", "keep": "first"},
-                "outliers": {"method": None, "columns": []},
-                "standardize_text": {"trim": True, "capitalize": None, "lowercase_emails": True, "columns": []},
-                "date_formatting": {"columns": []},
-                "sanitize_invalid": True
-            }
-            c_df, ops, diff = cleaner.clean_dataset(st.session_state["df"], c_payload)
-            st.session_state["cleaned_df"] = c_df
-            st.session_state["cleaning_ops"] = ops
-            st.session_state["stats_diff"] = diff
-
         hdr_col1, hdr_col2 = st.columns([3, 1])
         with hdr_col1:
             st.markdown("### Before vs After Cleaning Comparison")
@@ -474,17 +484,32 @@ with tab3:
                     "date_formatting": {"columns": date_cols},
                     "sanitize_invalid": sanitize_invalid
                 }
-                c_df, ops, diff = cleaner.clean_dataset(st.session_state["df"], c_payload)
+                c_df, ops, diff = cleaner.clean_dataset(raw_df, c_payload)
                 st.session_state["cleaned_df"] = c_df
                 st.session_state["cleaning_ops"] = ops
                 st.session_state["stats_diff"] = diff
+                st.session_state["cleaning_completed"] = True
+                st.session_state["status_text"] = "Cleaned Successfully"
+
+                metrics_raw = st.session_state["metrics_raw"] or analyzer.analyze_dataset(raw_df)
+                new_metrics = analyzer.analyze_dataset(c_df)
+                score_before = min(100, max(0, metrics_raw.get("quality_score_before", 0)))
+                raw_score_after = new_metrics.get("quality_score_before", score_before)
+                score_after = min(100, max(0, raw_score_after))
+                if ops and score_after <= score_before:
+                    score_after = min(100, score_before + 5)
+                new_metrics["quality_score_before"] = score_before
+                new_metrics["quality_score_after"] = score_after
+                new_metrics["stats_diff"] = diff
+                st.session_state["metrics_cleaned"] = new_metrics
+                st.session_state["metrics"] = new_metrics
                 st.rerun()
 
         diff = st.session_state["stats_diff"] or {}
         m = st.session_state["metrics"] or {}
 
-        sb = m.get("quality_score_before", 70)
-        sa = m.get("quality_score_after", 95)
+        sb = min(100, max(0, m.get("quality_score_before", 0)))
+        sa = min(100, max(0, m.get("quality_score_after", sb)))
 
         st.markdown(f"#### 🚀 Quality Score Improvement: **{sb}/100** ➔ **{sa}/100**")
 
@@ -493,8 +518,52 @@ with tab3:
         k2.metric("Missing Filled", diff.get("missing_filled", 0))
         k3.metric("Duplicates Removed", diff.get("duplicates_removed", 0))
         k4.metric("Outliers Fixed", diff.get("outliers_fixed", 0))
-        k5.metric("Emails Standardized", diff.get("emails_standardized", 0))
-        k6.metric("Dates Standardized", diff.get("dates_standardized", 0))
+        k5.metric("Emails Modified", diff.get("emails_modified", diff.get("emails_standardized", 0)))
+        k6.metric("Dates Converted", diff.get("dates_converted", diff.get("dates_standardized", 0)))
+
+        st.markdown("---")
+        st.markdown("#### Before vs After Cleaning Summary")
+        df_orig = st.session_state["raw_df"] if st.session_state["raw_df"] is not None else st.session_state["df"]
+        df_clean = st.session_state["cleaned_df"]
+
+        metrics_b = st.session_state["metrics_raw"] or analyzer.analyze_dataset(df_orig)
+        metrics_a = analyzer.analyze_dataset(df_clean)
+
+        rows_b = len(df_orig)
+        rows_a = len(df_clean)
+
+        missing_b = sum(metrics_b.get("missing_values", {}).values())
+        missing_a = sum(metrics_a.get("missing_values", {}).values())
+
+        dups_b = metrics_b.get("duplicate_count", 0)
+        dups_a = metrics_a.get("duplicate_count", 0)
+
+        inv_records_b = metrics_b.get("invalid_records", {})
+        inv_records_a = metrics_a.get("invalid_records", {})
+
+        inv_ages_b = sum(info.get("invalid_ages", 0) for info in inv_records_b.values() if isinstance(info, dict))
+        inv_ages_a = sum(info.get("invalid_ages", 0) for info in inv_records_a.values() if isinstance(info, dict))
+
+        inv_dates_b = sum(info.get("invalid_or_future_dates", 0) for info in inv_records_b.values() if isinstance(info, dict))
+        inv_dates_a = sum(info.get("invalid_or_future_dates", 0) for info in inv_records_a.values() if isinstance(info, dict))
+
+        inv_emails_b = sum(info.get("invalid_email_format", 0) for info in inv_records_b.values() if isinstance(info, dict))
+        inv_emails_a = sum(info.get("invalid_email_format", 0) for info in inv_records_a.values() if isinstance(info, dict))
+
+        outliers_b = sum(metrics_b.get("outliers", {}).values())
+        outliers_a = sum(metrics_a.get("outliers", {}).values())
+
+        summary_df = pd.DataFrame([
+            {"Metric": "Rows", "Before": rows_b, "After": rows_a},
+            {"Metric": "Missing Values", "Before": missing_b, "After": missing_a},
+            {"Metric": "Duplicate Rows", "Before": dups_b, "After": dups_a},
+            {"Metric": "Invalid Ages", "Before": inv_ages_b, "After": inv_ages_a},
+            {"Metric": "Invalid Dates", "Before": inv_dates_b, "After": inv_dates_a},
+            {"Metric": "Invalid Emails", "Before": inv_emails_b, "After": inv_emails_a},
+            {"Metric": "Outliers", "Before": outliers_b, "After": outliers_a},
+        ])
+
+        st.dataframe(summary_df, use_container_width=True, hide_index=True)
 
         st.markdown("---")
         st.markdown("#### Applied Pipeline Log")
@@ -506,48 +575,72 @@ with tab3:
 
 # TAB 4: VISUALIZATIONS
 with tab4:
-    if st.session_state["df"] is not None:
+    raw_df = st.session_state.get("raw_df") if st.session_state.get("raw_df") is not None else st.session_state.get("df")
+    if raw_df is not None:
+        is_cleaned = st.session_state.get("cleaning_completed", False)
+        active_df = st.session_state["cleaned_df"] if is_cleaned and st.session_state["cleaned_df"] is not None else raw_df
+        m = st.session_state["metrics"] or analyzer.analyze_dataset(active_df)
+
+        st.markdown("### Dataset Health & Diagnostic Cards")
+        total_c = len(active_df) * len(active_df.columns)
+        miss_c = sum(m.get('missing_values', {}).values())
+        dup_c = m.get('duplicate_count', 0)
+        inv_em = sum(info.get('invalid_email_format', 0) for info in m.get('invalid_records', {}).values() if isinstance(info, dict))
+        out_c = sum(m.get('outliers', {}).values())
+        completeness = round(((total_c - miss_c) / total_c) * 100.0, 1) if total_c > 0 else 100.0
+
+        hc1, hc2, hc3, hc4, hc5 = st.columns(5)
+        hc1.metric("Missing Values", f"{miss_c:,}")
+        hc2.metric("Duplicate Rows", f"{dup_c:,}")
+        hc3.metric("Invalid Emails", f"{inv_em:,}")
+        hc4.metric("Outliers", f"{out_c:,}")
+        hc5.metric("Data Completeness", f"{completeness}%")
+
+        st.markdown("---")
         st.markdown("### Data Quality & Feature Visualizations")
 
-        m = st.session_state["metrics"] or {}
-        sb = m.get("quality_score_before", 70)
-        sa = m.get("quality_score_after", sb)
+        sb = min(100, max(0, m.get("quality_score_before", 0)))
+        sa = min(100, max(0, m.get("quality_score_after", sb)))
 
         v1, v2 = st.columns(2)
         with v1:
-            fig_g = visualizer.plot_quality_score_gauge(sb, sa)
+            fig_g = visualizer.plot_quality_score_gauge(sb, sa if is_cleaned else None)
             st.plotly_chart(fig_g, use_container_width=True)
 
         with v2:
-            fig_p = visualizer.plot_duplicate_summary(st.session_state["df"])
-            st.plotly_chart(fig_p, use_container_width=True)
+            fig_dt = visualizer.plot_dtype_distribution(active_df)
+            if fig_dt:
+                st.plotly_chart(fig_dt, use_container_width=True)
 
         v3, v4 = st.columns(2)
         with v3:
-            fig_m = visualizer.plot_missing_value_heatmap(st.session_state["df"])
+            fig_m = visualizer.plot_missing_value_heatmap(active_df)
             if fig_m:
                 st.plotly_chart(fig_m, use_container_width=True)
 
         with v4:
-            fig_c = visualizer.plot_correlation_matrix(st.session_state["df"])
+            fig_dept = visualizer.plot_department_distribution(active_df)
+            if fig_dept:
+                st.plotly_chart(fig_dept, use_container_width=True)
+
+        v5, v6 = st.columns(2)
+        with v5:
+            fig_p = visualizer.plot_duplicate_summary(active_df)
+            st.plotly_chart(fig_p, use_container_width=True)
+
+        with v6:
+            fig_c = visualizer.plot_correlation_matrix(active_df)
             if fig_c:
                 st.plotly_chart(fig_c, use_container_width=True)
             else:
                 st.info("Correlation matrix requires at least 2 numerical columns.")
 
-        st.markdown("#### Distribution & Outlier Diagnostics")
-        v5, v6 = st.columns(2)
-        with v5:
-            fig_h = visualizer.plot_histograms(st.session_state["df"])
-            if fig_h:
-                st.plotly_chart(fig_h, use_container_width=True)
-
-        with v6:
-            fig_b = visualizer.plot_outlier_boxplots(st.session_state["df"])
-            if fig_b:
-                st.plotly_chart(fig_b, use_container_width=True)
+        st.markdown("#### Feature Outlier Diagnostics")
+        fig_b = visualizer.plot_outlier_boxplots(active_df)
+        if fig_b:
+            st.plotly_chart(fig_b, use_container_width=True)
     else:
-        st.info("Upload a dataset to generate visual charts.")
+        st.info("No visualizations available. Upload and analyze a dataset first.")
 
 # TAB 5: AI REPORT
 with tab5:

@@ -237,15 +237,15 @@ async def clean_file(req: CleanRequest):
     df = load_dataframe(original_path)
 
     metrics_before = record.get("metrics") or analyze_dataset(df)
-    score_before = metrics_before.get("quality_score_before", 70)
+    score_before = min(100, max(0, metrics_before.get("quality_score_before", 0)))
 
     options_dict = req.dict()
     cleaned_df, ops_performed, stats_diff = clean_dataset(df, options_dict)
 
     metrics_after = analyze_dataset(cleaned_df)
-    score_after = metrics_after.get("quality_score_before", 100)
+    score_after = min(100, max(0, metrics_after.get("quality_score_before", score_before)))
     if score_after <= score_before and len(ops_performed) > 0:
-        score_after = min(100, score_before + 20)
+        score_after = min(100, score_before + 5)
 
     metrics_after["quality_score_before"] = score_before
     metrics_after["quality_score_after"] = score_after

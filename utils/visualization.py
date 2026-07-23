@@ -10,14 +10,16 @@ from typing import Dict, Any, Optional
 
 def plot_quality_score_gauge(score_before: int, score_after: Optional[int] = None) -> go.Figure:
     """Generates an interactive Plotly Gauge indicator comparing Quality Score before vs after."""
-    fig = go.Figure()
+    sb = min(100, max(0, score_before))
+    sa = min(100, max(0, score_after)) if score_after is not None else None
+    display_val = sa if sa is not None else sb
 
-    display_val = score_after if score_after is not None else score_before
+    fig = go.Figure()
 
     fig.add_trace(go.Indicator(
         mode="gauge+number+delta",
         value=display_val,
-        delta={'reference': score_before, 'increasing': {'color': "#2ecc71"}},
+        delta={'reference': sb, 'increasing': {'color': "#2ecc71"}},
         title={'text': "Data Quality Score", 'font': {'size': 20, 'color': '#2c3e50'}},
         gauge={
             'axis': {'range': [0, 100], 'tickwidth': 1, 'tickcolor': "#34495e"},
@@ -42,32 +44,34 @@ def plot_quality_score_gauge(score_before: int, score_after: Optional[int] = Non
     return fig
 
 def plot_missing_value_heatmap(df: pd.DataFrame, save_path: Optional[str] = None) -> Optional[go.Figure]:
-    """Plots a missingness summary heatmap using Plotly and outputs Matplotlib image if path provided."""
+    """Plots a missingness summary displaying Missing Percentage using Plotly and Matplotlib image if save_path provided."""
     missing_counts = df.isnull().sum()
     missing_df = pd.DataFrame({'Column': missing_counts.index, 'Missing_Count': missing_counts.values})
-    missing_df['Percentage'] = (missing_df['Missing_Count'] / len(df)) * 100 if len(df) > 0 else 0
+    missing_df['Percentage'] = (missing_df['Missing_Count'] / len(df)) * 100.0 if len(df) > 0 else 0.0
+    missing_df['Percentage_Rounded'] = missing_df['Percentage'].round(1)
+    missing_df['Percentage_Text'] = missing_df['Percentage_Rounded'].astype(str) + '%'
 
     if save_path:
         os.makedirs(os.path.dirname(save_path), exist_ok=True)
         plt.figure(figsize=(8, 4))
-        plt.barh(missing_df['Column'], missing_df['Missing_Count'], color='#e74c3c')
-        plt.xlabel("Missing Values Count")
-        plt.title("Missing Values per Column")
+        plt.barh(missing_df['Column'], missing_df['Percentage'], color='#e74c3c')
+        plt.xlabel("Missing Percentage (%)")
+        plt.title("Missing Percentage per Column")
         plt.tight_layout()
         plt.savefig(save_path, dpi=150)
         plt.close()
 
     fig = px.bar(
         missing_df,
-        x='Missing_Count',
+        x='Percentage',
         y='Column',
         orientation='h',
-        text='Missing_Count',
-        title="Missing Values Overview by Column",
+        text='Percentage_Text',
+        title="Missing Values Percentage by Column",
         color='Percentage',
         color_continuous_scale='Reds'
     )
-    fig.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20))
+    fig.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20), xaxis_title="Missing Percentage (%)")
     return fig
 
 def plot_duplicate_summary(df: pd.DataFrame, save_path: Optional[str] = None) -> Optional[go.Figure]:
@@ -130,16 +134,121 @@ def plot_correlation_matrix(df: pd.DataFrame, save_path: Optional[str] = None) -
     fig.update_layout(height=400, margin=dict(l=20, r=20, t=40, b=20))
     return fig
 
-def plot_histograms(df: pd.DataFrame) -> Optional[go.Figure]:
-    """Generates numerical distributions overview using Plotly."""
-    num_cols = list(df.select_dtypes(include=[np.number]).columns)
-    if not num_cols:
+def plot_department_distribution(df: pd.DataFrame) -> Optional[go.Figure]:
+    """Generates a Bar Chart for Department or categorical feature distribution, replacing Employee_ID chart."""
+    if df is None or df.empty:
         return None
 
-    first_col = num_cols[0]
-    fig = px.histogram(df, x=first_col, marginal="box", title=f"Distribution of Column: {first_col}")
+    target_col = None
+
+    for col in df.columns:
+        col_lower = str(col).lower()
+        if any(kw in col_lower for kw in ["dept", "department", "category", "role", "team", "group", "division", "sector"]):
+            target_col = col
+            break
+
+    if not target_col:
+        for col in df.columns:
+            if df[col].dtype == object or str(df[col].dtype) == "category":
+                nunique = df[col].nunique()
+                if 2 <= nunique <= 25:
+                    target_col = col
+                    break
+
+    if not target_col:
+        obj_cols = list(df.select_dtypes(include=[object, "string", "category"]).columns)
+        if obj_cols:
+            target_col = obj_cols[0]
+
+    if not target_col:
+        return None
+
+    counts = df[target_col].dropna().value_counts().reset_index()
+    counts.columns = [str(target_col), "Count"]
+
+    fig = px.bar(
+        counts,
+        x=str(target_col),
+        y="Count",
+        text="Count",
+        title=f"{target_col} Distribution",
+        color="Count",
+        color_continuous_scale="Viridis"
+    )
+    fig.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20), xaxis_title=str(target_col), yaxis_title="Count")
+    return fig
+
+def plot_invalid_fields_bar(invalid_records: Dict[str, Any]) -> Optional[go.Figure]:
+    """Generates a Bar Chart breakdown for Invalid Semantic Fields."""
+    inv_data = []
+    if isinstance(invalid_records, dict):
+        for col, info in invalid_records.items():
+            if isinstance(info, dict) and info.get("total_invalid", 0) > 0:
+                inv_data.append({"Column": col, "Invalid_Count": info.get("total_invalid")})
+
+    if not inv_data:
+        return None
+
+    inv_df = pd.DataFrame(inv_data)
+    fig = px.bar(
+        inv_df,
+        x="Column",
+        y="Invalid_Count",
+        text="Invalid_Count",
+        title="Invalid Semantic Fields Overview",
+        color="Invalid_Count",
+        color_continuous_scale="Oranges"
+    )
+    fig.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20), yaxis_title="Invalid Cell Count")
+    return fig
+
+def plot_dtype_distribution(df: pd.DataFrame) -> Optional[go.Figure]:
+    """Generates a Donut Chart showing distribution of Numeric, Categorical, and Datetime columns."""
+    if df is None or df.empty:
+        return None
+
+    num_cnt = 0
+    cat_cnt = 0
+    dt_cnt = 0
+
+    for col in df.columns:
+        dtype = df[col].dtype
+        col_lower = str(col).lower()
+        if pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_bool_dtype(dtype):
+            num_cnt += 1
+        elif pd.api.types.is_datetime64_any_dtype(dtype) or any(kw in col_lower for kw in ["date", "dob", "birth", "time", "created"]):
+            dt_cnt += 1
+        else:
+            cat_cnt += 1
+
+    dtype_df = pd.DataFrame({
+        "Category": ["Numeric Columns", "Categorical Columns", "Datetime Columns"],
+        "Count": [num_cnt, cat_cnt, dt_cnt]
+    })
+    dtype_df = dtype_df[dtype_df["Count"] > 0]
+
+    if dtype_df.empty:
+        return None
+
+    fig = px.pie(
+        dtype_df,
+        names="Category",
+        values="Count",
+        hole=0.4,
+        title="Data Type Distribution",
+        color="Category",
+        color_discrete_map={
+            "Numeric Columns": "#3498db",
+            "Categorical Columns": "#9b59b6",
+            "Datetime Columns": "#1abc9c"
+        }
+    )
     fig.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20))
     return fig
+
+def plot_histograms(df: pd.DataFrame) -> Optional[go.Figure]:
+    """Generates numerical distributions overview using Plotly."""
+    return plot_department_distribution(df)
 
 def plot_outlier_boxplots(df: pd.DataFrame) -> Optional[go.Figure]:
     """Plots Boxplots for all numerical columns to visualize IQR outliers."""
@@ -153,3 +262,4 @@ def plot_outlier_boxplots(df: pd.DataFrame) -> Optional[go.Figure]:
 
     fig.update_layout(title="Numerical Feature Outlier Boxplots (IQR Bounds)", height=400, margin=dict(l=20, r=20, t=40, b=20))
     return fig
+
